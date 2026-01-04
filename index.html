@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Territory.io - Mastermind Battle Royale</title>
+<style>
+body{margin:0;background:#1a1a1a;font-family:'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;overflow:hidden;color:#fff}
+#ui{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;background:radial-gradient(circle, #2c3e50, #000);z-index:1000}
+canvas{background:#ecf0f1;display:block}
+#score-container{position:absolute;top:10px;left:10px;background:rgba(0,0,0,0.8);padding:10px 20px;border-radius:15px;font-weight:bold;z-index:5;border:1px solid #3498db;display:flex;flex-direction:column;gap:2px}
+#score{color:#fff;font-size:18px}
+#highScore{color:#f1c40f;font-size:14px;text-transform:uppercase;letter-spacing:1px}
+#killfeed{position:absolute;top:10px;right:10px;width:250px;display:flex;flex-direction:column;gap:5px;z-index:5}
+.kill-msg{background:rgba(0,0,0,0.7);padding:8px 15px;border-radius:5px;border-left:5px solid #fff;animation:slideIn 0.3s ease-out;font-weight:900;text-transform:uppercase;font-style:italic;font-size:14px;letter-spacing:1px}
+@keyframes slideIn{from{transform:translateX(100%);opacity:0}to{transform:translateX(0);opacity:1}}
+.setup-box{background:rgba(0,0,0,0.8);padding:30px;border-radius:15px;border:2px solid #3498db;text-align:center;box-shadow:0 0 20px #3498db}
+.option-row{margin:20px 0;display:flex;align-items:center;justify-content:center;gap:15px}
+.dot{width:30px;height:30px;border-radius:50%;cursor:pointer;border:3px solid transparent;transition:0.2s}
+.dot.active{border-color:#fff;transform:scale(1.2)}
+select{padding:10px;border-radius:5px;background:#333;color:#fff;border:1px solid #3498db;cursor:pointer}
+button{padding:15px 50px;font-size:22px;cursor:pointer;background:#27ae60;color:#fff;border:none;border-radius:10px;font-weight:bold;box-shadow:0 5px 0 #1e8449}
+button:active{transform:translateY(4px);box-shadow:none}
+h1.vic-text{font-size:120px;color:#3498db;text-shadow:0 0 30px #3498db;margin:0;letter-spacing:10px;font-weight:900}
+</style>
+</head>
+<body>
+<div id="ui">
+    <div class="setup-box" id="menu">
+        <h1 id="title">MASTERMIND BATTLE</h1>
+        <div id="settings">
+            <div class="option-row" id="colorPicker"></div>
+            <div class="option-row">
+                <label>Skin: </label>
+                <select id="skinSelect">
+                    <option value="solid">Classic Solid</option>
+                    <option value="grid">Grid Pattern</option>
+                    <option value="stripes">Modern Stripes</option>
+                </select>
+            </div>
+        </div>
+        <button id="btn">START BATTLE</button>
+    </div>
+</div>
+<div id="score-container">
+    <div id="score">Score: 0%</div>
+    <div id="highScore">Best: 0%</div>
+</div>
+<div id="killfeed"></div>
+<canvas id="c"></canvas>
+<script>
+const TILE=20,c=document.getElementById('c'),ctx=c.getContext('2d'),btn=document.getElementById('btn'),ui=document.getElementById('ui'),scoreEl=document.getElementById('score'),hsEl=document.getElementById('highScore'),kf=document.getElementById('killfeed'),menu=document.getElementById('menu'),title=document.getElementById('title'),settings=document.getElementById('settings');
+const colorPicker=document.getElementById('colorPicker'),skinSelect=document.getElementById('skinSelect');
+let grid=[],players=[],rows,cols,active=false,timer;
+const COLORS=['#3498db','#e74c3c','#9b59b6','#2ecc71','#f39c12','#f1c40f','#e67e22'];
+const COLOR_NAMES=['Blue','Red','Purple','Green','Orange','Yellow','Bronze'];
+let userColorIdx = 0;
+
+// Load high score on start
+let bestScore = localStorage.getItem('territoryHighScore') || 0;
+hsEl.innerText = `Best: ${bestScore}%`;
+
+COLORS.forEach((color, i) => {
+    const dot = document.createElement('div');
+    dot.className = 'dot' + (i===0?' active':'');
+    dot.style.background = color;
+    dot.onclick = () => {
+        document.querySelectorAll('.dot').forEach(d=>d.classList.remove('active'));
+        dot.classList.add('active');
+        userColorIdx = i;
+    };
+    colorPicker.appendChild(dot);
+});
+
+function addKillMsg(killerName, victimName, killerColor) {
+    const div = document.createElement('div');
+    div.className = 'kill-msg';
+    div.style.borderLeftColor = killerColor;
+    div.innerHTML = `<span style="color:${killerColor}">${killerName}</span> crushed ${victimName}`;
+    kf.appendChild(div);
+    setTimeout(() => div.remove(), 4000);
+}
+
+function init(){
+    title.className = ""; title.innerText = "MASTERMIND BATTLE";
+    settings.style.display = "block";
+    c.width=window.innerWidth;c.height=window.innerHeight;
+    cols=Math.floor(c.width/TILE);rows=Math.floor(c.height/TILE);
+    grid=Array.from({length:rows},()=>Array(cols).fill(-1));
+    players=[];
+    let tempColors = COLORS.map((c,i)=>({c,n:COLOR_NAMES[i]}));
+    let pObj = tempColors.splice(userColorIdx, 1)[0];
+    for(let i=0;i<6;i++){
+        let isHuman = (i===0);
+        let px, py;
+        if(isHuman) { px = Math.floor(cols/2); py = Math.floor(rows/2); } 
+        else {
+            let side = Math.floor(Math.random()*4);
+            if(side===0){ px=5; py=5; } else if(side===1){ px=cols-6; py=5; }
+            else if(side===2){ px=5; py=rows-6; } else { px=cols-6; py=rows-6; }
+            px += Math.floor(Math.random()*3); py += Math.floor(Math.random()*3);
+        }
+        let data = isHuman ? pObj : tempColors.splice(Math.floor(Math.random()*tempColors.length),1)[0];
+        players.push({id:i,x:px,y:py,dir:1,nextDir:1,trail:[],dead:false,color:data.c,name:data.n,idleTicks:0});
+        for(let r=-2;r<=2;r++)for(let l=-2;l<=2;l++)if(py+r>=0&&py+r<rows&&px+l>=0&&px+l<cols)grid[py+r][px+l]=i;
+    }
+    ui.style.display='none';active=true;
+    if(timer)clearInterval(timer);
+    timer=setInterval(run,85);
+}
+
+function isSafe(x, y, p) {
+    if(x<0 || x>=cols || y<0 || y>=rows) return false;
+    if(p.trail.some(t => t.x === x && t.y === y)) return false;
+    return true;
+}
+
+function run(){
+    if(!active)return;
+    players.forEach(p=>{
+        if(p.dead) return;
+        if(p.id !== 0) {
+            let insideHome = grid[p.y][p.x] === p.id;
+            if(insideHome && p.trail.length === 0) p.idleTicks++; else if(!insideHome) p.idleTicks = 0;
+            let possibleDirs = [0,1,2,3].filter(d => Math.abs(d - p.dir) !== 2);
+            let bScore = -Infinity, chosenDir = p.dir;
+            possibleDirs.forEach(d => {
+                let nx = p.x, ny = p.y;
+                if(d===0) ny--; else if(d===1) nx++; else if(d===2) ny++; else if(d===3) nx--;
+                if(!isSafe(nx, ny, p)) return;
+                let score = Math.random() * 10; 
+                let dHome = 1000;
+                for(let r=0; r<rows; r+=8) for(let k=0; k<cols; k+=8) if(grid[r][k] === p.id) { let dh = Math.abs(nx-k)+Math.abs(ny-r); if(dh<dHome) dHome=dh; }
+                if(p.trail.length === 0) {
+                    if(p.idleTicks > 50 && grid[ny][nx] === p.id) score -= 500;
+                    if(grid[ny][nx] !== p.id) score += 200;
+                    score += dHome;
+                } else {
+                    score += (150 - dHome*10);
+                }
+                players.forEach(other => { if(!other.dead && other.trail.length > 0 && other.id !== p.id) { other.trail.forEach(t => { let dhunt = Math.abs(nx-t.x)+Math.abs(ny-t.y); if(dhunt<8) score+=(300/(dhunt+1)); }); } });
+                if(score > bScore) { bScore = score; chosenDir = d; }
+            });
+            p.nextDir = chosenDir;
+        }
+        if(Math.abs(p.dir-p.nextDir)!==2)p.dir=p.nextDir;
+        if(p.dir===0)p.y--;else if(p.dir===1)p.x++;else if(p.dir===2)p.y++;else if(p.dir===3)p.x--;
+        if(p.x<0||p.x>=cols||p.y<0||p.y>=rows){kill(p, {name:'The Void', color:'#fff'});return}
+        if(grid[p.y][p.x]===p.id){ if(p.trail.length>0){p.trail.forEach(t=>grid[t.y][t.x]=p.id);fill(p.id);p.trail=[];if(p.id===0)calcScore()}
+        }else{ players.forEach(other=>{other.trail.forEach(t=>{if(t.x===p.x&&t.y===p.y)kill(other, p)})});
+               p.trail.forEach(t=>{if(t.x===p.x&&t.y===p.y)kill(p, {name:'Self', color:'#fff'})});
+               if(!p.dead)p.trail.push({x:p.x,y:p.y}); }
+    });
+    draw();
+    checkWin();
+}
+
+function checkWin(){
+    let alive = players.filter(p => !p.dead);
+    if(alive.length === 1 && alive[0].id === 0){
+        active = false;
+        setTimeout(() => { title.innerText = "VICTORY"; title.className = "vic-text"; settings.style.display = "none"; ui.style.display = 'flex'; }, 1000);
+    }
+}
+
+function fill(id){
+    let v=Array.from({length:rows},()=>Array(cols).fill(0)),s=[];
+    for(let r=0;r<rows;r++){if(grid[r][0]!==id){s.push([r,0]);v[r][0]=1}if(grid[r][cols-1]!==id){s.push([r,cols-1]);v[r][cols-1]=1}}
+    for(let k=0;k<cols;k++){if(grid[0][k]!==id){s.push([0,k]);v[0][k]=1}if(grid[rows-1][k]!==id){s.push([rows-1,k]);v[rows-1][k]=1}}
+    while(s.length>0){
+        let[r,k]=s.pop();
+        [[r-1,k],[r+1,k],[r,k-1],[r,k+1]].forEach(([nr,nk])=>{if(nr>=0&&nr<rows&&nk>=0&&nk<cols&&!v[nr][nk]&&grid[nr][nk]!==id){v[nr][nk]=1;s.push([nr,nk])}});
+    }
+    for(let r=0;r<rows;r++)for(let k=0;k<cols;k++)if(!v[r][k])grid[r][k]=id;
+}
+
+function kill(victim, killer){ 
+    if(victim.dead) return;
+    victim.dead=true; victim.trail=[]; addKillMsg(killer.name, victim.name, killer.color);
+    for(let r=0;r<rows;r++)for(let k=0;k<cols;k++)if(grid[r][k]===victim.id)grid[r][k]=-1; 
+    if(victim.id === 0) { active=false; setTimeout(()=> {title.innerText="ELIMINATED"; title.className=""; settings.style.display="block"; ui.style.display='flex';}, 1000); } 
+}
+
+function draw(){
+    ctx.fillStyle='#ecf0f1';ctx.fillRect(0,0,c.width,c.height);
+    const skin = skinSelect.value;
+    for(let r=0;r<rows;r++)for(let k=0;k<cols;k++){
+        if(grid[r][k]!==-1){
+            let p = players[grid[r][k]]; ctx.fillStyle=p.color; ctx.fillRect(k*TILE,r*TILE,TILE,TILE);
+            if(p.id === 0){
+                if(skin==='grid'){ ctx.strokeStyle='rgba(255,255,255,0.1)'; ctx.strokeRect(k*TILE,r*TILE,TILE,TILE); }
+                if(skin==='stripes' && (r+k)%4===0){ ctx.fillStyle='rgba(255,255,255,0.1)'; ctx.fillRect(k*TILE,r*TILE,TILE,TILE); }
+            }
+        }
+    }
+    players.forEach(p=>{
+        if(p.dead)return;
+        ctx.fillStyle=p.color;p.trail.forEach(t=>{ctx.globalAlpha=0.5;ctx.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);ctx.globalAlpha=1});
+        ctx.fillStyle="#fff";ctx.fillRect(p.x*TILE,p.y*TILE,TILE,TILE);
+        ctx.strokeStyle=p.color;ctx.lineWidth=3;ctx.strokeRect(p.x*TILE+2,p.y*TILE+2,TILE-4,TILE-4);
+    });
+}
+
+function calcScore(){
+    let count=0;grid.flat().forEach(v=>{if(v===0)count++});
+    let current = ((count/(rows*cols))*100).toFixed(1);
+    scoreEl.innerText="Score: "+current+"%";
+    if(parseFloat(current) > parseFloat(bestScore)){
+        bestScore = current;
+        localStorage.setItem('territoryHighScore', bestScore);
+        hsEl.innerText = `Best: ${bestScore}%`;
+    }
+}
+window.onkeydown=(e)=>{const k=e.key.toLowerCase(),p=players[0];if(!p)return;if(k==='w'||e.key==='ArrowUp')p.nextDir=0;if(k==='d'||e.key==='ArrowRight')p.nextDir=1;if(k==='s'||e.key==='ArrowDown')p.nextDir=2;if(k==='a'||e.key==='ArrowLeft')p.nextDir=3};
+btn.addEventListener('click',init);
+</script>
+</body>
+</html>
